@@ -1,10 +1,10 @@
 // Banco local (IndexedDB). Um registro por item: nada antigo é sobrescrito por um treino novo.
-export const STORES = ['sessions', 'activities', 'weights', 'meta'];
+export const STORES = ['sessions', 'activities', 'weights', 'meta', 'bills', 'expenses', 'purchases'];
 let db;
 export function open() {
   return new Promise((ok, fail) => {
-    const q = indexedDB.open('titan', 1);
-    q.onupgradeneeded = () => STORES.forEach(s => q.result.createObjectStore(s, { keyPath: 'id' }));
+    const q = indexedDB.open('titan', 2); // v2: + Cofre (bills, expenses, purchases)
+    q.onupgradeneeded = () => STORES.forEach(s => { if (!q.result.objectStoreNames.contains(s)) q.result.createObjectStore(s, { keyPath: 'id' }); });
     q.onsuccess = () => { db = q.result; ok(); };
     q.onerror = () => fail(q.error);
   });
@@ -34,6 +34,9 @@ export async function importData(data) {
     activities: v => /^\d{4}-\d\d-\d\d$/.test(v.date) && typeof v.type === 'string',
     weights: v => Number.isFinite(v.kg),
     meta: () => true,
+    bills: v => Number.isFinite(v.amount) && /^\d{4}-\d\d-\d\d$/.test(v.due),
+    expenses: v => Number.isFinite(v.amount) && /^\d{4}-\d\d-\d\d$/.test(v.date),
+    purchases: v => Number.isFinite(v.price) && typeof v.name === 'string',
   };
   for (const s of STORES) if (!data[s].every(v => v && typeof v.id === 'string' && valid[s](v))) throw new Error('Backup com dados inválidos.');
   const have = {};

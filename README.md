@@ -24,6 +24,7 @@ Abra uma vez com internet antes de usar offline.
 - **Evolução:** gráficos de carga, repetições e volume, recorde, 1RM estimado, semana e mês, histórico.
 - **Atividades:** corrida (ritmo, meta, gráficos), Muay Thai, lutas e outras.
 - **Perfil:** peso, meta, backup, CSV.
+- **Cofre:** renda mensal, contas a pagar (com aviso de atraso), despesas do dia a dia por categoria, compras planejadas por prioridade e resumo do mês.
 - **Sugestões por regras locais (`coach.js`):** sobe a carga ao atingir o topo das repetições; reduz 10% após 3 sessões sem evoluir; avisa sobre recuperação, volume alto e semana leve. Uma IA externa pode substituir este módulo no futuro; não há nenhuma hoje.
 
 ## Limitações
@@ -49,7 +50,7 @@ Abra uma vez com internet antes de usar offline.
 `python -m http.server 8000` e abra `http://localhost:8000`.
 
 ## Atualizar
-Envie os arquivos alterados e mude `titan-v1` em `sw.js` (por exemplo, `titan-v2`). Feche e abra o app duas vezes. Os dados são mantidos.
+No GitHub, abra o repositório e use **Add file → Upload files** para enviar só os arquivos novos ou alterados (eles substituem os antigos pelo nome). Depois do commit, feche o TITAN pela Tela de Início e abra de novo duas vezes — a segunda vez carrega a versão nova. Os dados são mantidos.
 
 ## Imagens
 free-exercise-db (https://github.com/yuhonas/free-exercise-db), domínio público (Unlicense).

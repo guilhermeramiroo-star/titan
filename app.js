@@ -1,4 +1,5 @@
 import { PLAN } from './plan.js';
+import { CHALLENGES } from './challenge.js';
 import * as db from './db.js';
 import * as C from './coach.js';
 
@@ -15,10 +16,12 @@ const fmt = n => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
 const clock = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const WD = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const CATS = ['Alimentação', 'Transporte', 'Moradia', 'Saúde', 'Lazer', 'Outros'];
+const PRI = ['Baixa', 'Média', 'Alta', 'Urgente'];
 const TYPES = { academia: 'Academia', corrida: 'Corrida', muay: 'Muay Thai', luta: 'Outra luta', descanso: 'Descanso', outra: 'Atividade personalizada' };
 const EX = new Map(PLAN.flatMap(w => w.ex.map(e => [e.id, e])));
 
-let S = { sessions: [], activities: [], weights: [], meta: [] };
+let S = { sessions: [], activities: [], weights: [], meta: [], bills: [], expenses: [], purchases: [] };
 let tab = 'inicio', date = iso(new Date()), picked = null, openEx = null, actType = 'corrida';
 let today = date;
 
@@ -169,7 +172,64 @@ const screens = {
       + card('Histórico', list || empty);
   },
 
-  perfil() {
+  desafio() {
+    if (!CHALLENGES.length) return card('Desafio', '<p class="muted">Nenhum desafio cadastrado.</p>');
+    const c = CHALLENGES.find(x => x.id === (meta('desafio') || CHALLENGES[0].id)) || CHALLENGES[0];
+    const runs = new Map(S.activities.filter(a => a.type === 'corrida').map(a => [a.date, a]));
+    const rows = c.days.map(d => {
+      const r = runs.get(d.date);
+      const rest = d.km === 0;
+      const hit = rest ? true : !!(r && r.km >= d.km);
+      const future = d.date > today;
+      return { ...d, rest, hit, future, done: !!r };
+    });
+    const past = rows.filter(r => !r.future);
+    const metaDays = past.filter(r => !r.rest);
+    const hits = metaDays.filter(r => r.hit).length;
+    const totalKm = c.days.reduce((t, d) => t + d.km, 0);
+    const runKm = rows.reduce((t, r) => t + (runs.get(r.date)?.km || 0), 0);
+    const idx = metaDays.length ? Math.round(hits / metaDays.length * 100) : 0;
+    let streak = 0;
+    for (let i = past.length - 1; i >= 0 && past[i].hit; i--) streak++;
+    const todayRow = rows.find(r => r.date === today);
+    return card(c.title, `${todayRow ? `<p class="big">${todayRow.rest ? 'Hoje: descanso' : `Hoje: ${fmt(todayRow.km)} km`}</p>
+        ${!todayRow.rest ? `<button class="primary" data-go="atividades" data-type="corrida">Registrar corrida de hoje</button>` : ''}` : '<p class="muted">Desafio fora do período.</p>'}`)
+      + card('Índice de cumprimento', `<div class="stats">${stat(idx + '%', 'metas batidas até hoje')}${stat(streak, 'dias seguidos batendo a meta')}</div><div class="bar"><i style="width:${idx}%"></i></div>`)
+      + card('Quilômetros', `<div class="stats">${stat(fmt(runKm), 'km corridos')}${stat(fmt(totalKm), 'km planejados no mês')}</div>`)
+      + card('Evolução (planejado × corrido)', chart(rows.filter(r => !r.future).map(r => ({ d: r.date, y: runs.get(r.date)?.km || 0 })), 'km'))
+      + card('Calendário', `<div class="week chal">${rows.map(r => `<button data-pick-run="${r.date}" class="${r.future ? '' : r.hit ? 'did' : r.rest ? '' : 'miss'}"><span>${day(r.date).getDate()}</span><b>${r.rest ? '—' : fmt(r.km)}</b><i>${r.future ? '' : r.rest ? '' : r.hit ? '✓' : '✕'}</i></button>`).join('')}</div>
+        <p class="muted">✓ meta batida · ✕ meta não batida · — dia de descanso</p>`);
+  },
+cofre() {
+    const ym = today.slice(0, 7);
+    const renda = meta('renda')?.valor || 0;
+    const billsMonth = S.bills.filter(b => b.due.slice(0, 7) === ym);
+    const pagas = billsMonth.filter(b => b.paid).reduce((t, b) => t + b.amount, 0);
+    const pendentes = billsMonth.filter(b => !b.paid).reduce((t, b) => t + b.amount, 0);
+    const expMonth = S.expenses.filter(e => e.date.slice(0, 7) === ym);
+    const gastoDia = expMonth.reduce((t, e) => t + e.amount, 0);
+    const gastos = pagas + gastoDia, sobra = renda - gastos;
+    const porCategoria = {};
+    expMonth.forEach(e => porCategoria[e.category] = (porCategoria[e.category] || 0) + e.amount);
+    const bills = [...S.bills].sort((a, b) => a.due.localeCompare(b.due));
+    const exps = [...S.expenses].sort((a, b) => b.date.localeCompare(a.date));
+    const purch = [...S.purchases].sort((a, b) => (a.bought - b.bought) || PRI.indexOf(b.priority) - PRI.indexOf(a.priority));
+    const plannedTotal = S.purchases.filter(p => !p.bought).reduce((t, p) => t + p.price, 0);
+    return card('Resumo do mês', `<div class="stats">${stat(renda ? 'R$ ' + fmt(renda) : '—', 'renda mensal')}${stat('R$ ' + fmt(gastos), 'gastos no mês')}</div>
+        <div class="stats">${stat((sobra >= 0 ? 'R$ ' + fmt(sobra) : '-R$ ' + fmt(-sobra)), 'sobra estimada')}${stat('R$ ' + fmt(pendentes), 'contas pendentes')}</div>
+        <form id="incomeform"><label>Renda mensal (R$)<input name="valor" inputmode="decimal" value="${renda ? fmt(renda) : ''}"></label><button>Salvar renda</button></form>`)
+      + card('Nova conta a pagar', `<form id="billform"><label>Nome<input name="name" required></label><label>Valor (R$)<input name="amount" inputmode="decimal" required></label><label>Vencimento<input type="date" name="due" value="${today}" required></label><button class="primary">Adicionar conta</button></form>`)
+      + card('Contas a pagar', bills.map(b => {
+        const late = !b.paid && b.due < today;
+        return `<div class="hist ${late ? 'overdue' : ''}"><div class="row"><b>${esc(b.name)}</b><span>R$ ${fmt(b.amount)}</span></div><div class="row"><span class="muted">${b.paid ? 'Paga' : late ? 'Atrasada' : 'Vence'} em ${br(b.due)}</span><span><button class="link" data-paybill="${b.id}">${b.paid ? 'Reabrir' : 'Pagar'}</button> <button class="link" data-delbill="${b.id}">Excluir</button></span></div></div>`;
+      }).join('') || empty)
+      + card('Nova despesa', `<form id="expenseform"><label>Valor (R$)<input name="amount" inputmode="decimal" required></label><label>Categoria<select name="category">${CATS.map(c => `<option>${c}</option>`).join('')}</select></label><label>Data<input type="date" name="date" value="${today}" max="${today}" required></label><label>Observações<input name="notes"></label><button class="primary">Lançar despesa</button></form>`)
+      + card('Gastos do mês por categoria', Object.entries(porCategoria).map(([c, v]) => `<div class="row"><span>${esc(c)}</span><b>R$ ${fmt(v)}</b></div>`).join('') || empty)
+      + card('Despesas recentes', exps.slice(0, 15).map(e => `<div class="row"><span>${br(e.date)} · ${esc(e.category)}${e.notes ? ' · ' + esc(e.notes) : ''}</span><span>R$ ${fmt(e.amount)} <button class="link" data-delexpense="${e.id}">Excluir</button></span></div>`).join('') || empty)
+      + card('Nova compra planejada', `<form id="purchaseform"><label>Item<input name="name" required></label><label>Preço estimado (R$)<input name="price" inputmode="decimal" required></label><label>Prioridade<select name="priority">${PRI.map(p => `<option ${p === 'Média' ? 'selected' : ''}>${p}</option>`).join('')}</select></label><button class="primary">Adicionar</button></form>`)
+      + card('Compras planejadas', `<p class="muted">Total não comprado: R$ ${fmt(plannedTotal)}</p>` + purch.map(p => `<div class="row ${p.bought ? 'muted' : ''}"><span>${esc(p.name)} <small>(${p.priority})</small></span><span>R$ ${fmt(p.price)} <button class="link" data-buy="${p.id}">${p.bought ? 'Desfazer' : 'Comprado'}</button> <button class="link" data-delpurchase="${p.id}">Excluir</button></span></div>`).join('') || empty);
+  },
+    perfil() {
     const g = meta('goals') || {}, bw = [...S.weights].sort((a, b) => a.id.localeCompare(b.id));
     const last = meta('backup')?.at;
     return card('Peso corporal', `<form id="bw"><label>Data<input type="date" name="date" value="${today}" max="${today}" required></label><label>Peso (kg)<input name="kg" inputmode="decimal" required></label><button class="primary">Salvar peso</button></form>
@@ -223,7 +283,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 function render(keep) {
   const y = scrollY;
   view.innerHTML = screens[tab]();
-  $('#title').textContent = { inicio: 'Início', treino: 'Treinamento', evolucao: 'Evolução', atividades: 'Atividades', perfil: 'Perfil' }[tab];
+  $('#title').textContent = { inicio: 'Início', treino: 'Treinamento', evolucao: 'Evolução', atividades: 'Atividades', desafio: 'Desafio', cofre: 'Cofre', perfil: 'Perfil' }[tab];
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab));
   scrollTo(0, keep ? y : 0);
 }
@@ -246,6 +306,7 @@ document.addEventListener('click', async ev => {
   if (d.tab) { tab = d.tab; if (tab === 'treino') date = today; return render(); }
   if (d.go) { tab = d.go; if (tab === 'treino') date = today; if (d.type && d.type !== 'academia' && d.type !== 'descanso') actType = d.type; return render(); }
   if (d.pick) { date = d.pick; tab = 'treino'; return render(); }
+  if (d.pickRun) { actType = 'corrida'; tab = 'atividades'; render(); const f = $('#act [name=date]'); if (f) f.value = d.pickRun; return; }
   const box = b.closest('.ex');
   if (box) {
     const e = EX.get(box.dataset.ex), rec = structuredClone(record(e)); openEx = e.id;
@@ -266,6 +327,11 @@ document.addEventListener('click', async ev => {
   if (d.delsession && confirm('Excluir este registro? Não dá para desfazer.')) { await db.del('sessions', d.delsession); await load(); return render(true); }
   if (d.delact && confirm('Excluir esta atividade?')) { await db.del('activities', d.delact); await load(); return render(true); }
   if (d.delw && confirm('Excluir este peso?')) { await db.del('weights', d.delw); await load(); return render(true); }
+  if (d.paybill) { const b = S.bills.find(x => x.id === d.paybill); await save('bills', { ...b, paid: !b.paid }); return render(true); }
+  if (d.delbill && confirm('Excluir esta conta?')) { await db.del('bills', d.delbill); await load(); return render(true); }
+  if (d.delexpense && confirm('Excluir esta despesa?')) { await db.del('expenses', d.delexpense); await load(); return render(true); }
+  if (d.buy) { const pu = S.purchases.find(x => x.id === d.buy); await save('purchases', { ...pu, bought: !pu.bought }); return render(true); }
+  if (d.delpurchase && confirm('Excluir este item?')) { await db.del('purchases', d.delpurchase); await load(); return render(true); }
   if (b.id === 'export') {
     try { await download(`titan-backup-${today}.json`, JSON.stringify(await db.exportData()), 'application/json'); } catch { return toast('Exportação cancelada.'); }
     await save('meta', { id: 'backup', at: today }); return render(true);
@@ -313,6 +379,19 @@ document.addEventListener('submit', async ev => {
     if (f.id === 'bw') await save('weights', { id: v.date, kg }); else await save('meta', { ...goals, weight: kg });
   }
   if (f.id === 'rungoal') { const s = parseTime(v.time); if (!s) return toast('Use o formato 28:00.'); await save('meta', { ...goals, run: s }); }
+  if (f.id === 'incomeform') { const valor = num(v.valor) ?? 0; await save('meta', { id: 'renda', valor }); }
+  if (f.id === 'billform') {
+    const amount = num(v.amount); if (!amount) return toast('Valor inválido.');
+    await save('bills', { id: uid(), name: v.name.trim(), amount, due: v.due, paid: false });
+  }
+  if (f.id === 'expenseform') {
+    const amount = num(v.amount); if (!amount) return toast('Valor inválido.');
+    await save('expenses', { id: uid(), amount, category: v.category, date: v.date, notes: v.notes });
+  }
+  if (f.id === 'purchaseform') {
+    const price = num(v.price); if (!price) return toast('Preço inválido.');
+    await save('purchases', { id: uid(), name: v.name.trim(), price, priority: v.priority, bought: false });
+  }
   if (f.id === 'act') {
     const a = { id: uid(), type: actType, date: v.date, notes: v.notes };
     if (actType === 'corrida') { a.km = num(v.km); a.sec = parseTime(v.time); if (!a.km || !a.sec) return toast('Confira a distância e o tempo (ex.: 30:00).'); }
