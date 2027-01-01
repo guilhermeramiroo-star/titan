@@ -24,7 +24,9 @@ Abra uma vez com internet antes de usar offline.
 - **Evolução:** gráficos de carga, repetições e volume, recorde, 1RM estimado, semana e mês, histórico.
 - **Atividades:** corrida (ritmo, meta, gráficos), Muay Thai, lutas e outras.
 - **Perfil:** peso, meta, backup, CSV.
-- **Cofre:** renda mensal, contas a pagar (com aviso de atraso), despesas do dia a dia por categoria, compras planejadas por prioridade e resumo do mês.
+- **Cofre:** renda mensal fixa + renda extra do mês, contas a pagar (com aviso de atraso), despesas do dia a dia por categoria, compras planejadas por prioridade, metas de economia com depósitos (já vem com "Meta 2027" de R$ 15.000 e "Reserva" de R$ 3.000) e resumo do mês.
+- **Obrigações:** lista de afazeres com categoria, prioridade e prazo opcional; já vem com algumas sugestões a partir do que você me contou (edite ou exclua o que não fizer mais sentido).
+- **Perfis (em Perfil):** cada perfil guarda seus próprios dados neste aparelho, sem login — útil se outra pessoa da casa (como o Gustavo) também quiser usar o TITAN aqui, sem misturar os dados.
 - **Sugestões por regras locais (`coach.js`):** sobe a carga ao atingir o topo das repetições; reduz 10% após 3 sessões sem evoluir; avisa sobre recuperação, volume alto e semana leve. Uma IA externa pode substituir este módulo no futuro; não há nenhuma hoje.
 
 ## Limitações

@@ -18,11 +18,12 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const WD = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const CATS = ['Alimentação', 'Transporte', 'Moradia', 'Saúde', 'Lazer', 'Outros'];
 const PRI = ['Baixa', 'Média', 'Alta', 'Urgente'];
+const TASKCATS = ['Casa', 'Pessoal', 'Trabalho', 'Estudos', 'Saúde'];
 const TYPES = { academia: 'Academia', corrida: 'Corrida', muay: 'Muay Thai', luta: 'Outra luta', descanso: 'Descanso', outra: 'Atividade personalizada' };
 const EX = new Map(PLAN.flatMap(w => w.ex.map(e => [e.id, e])));
 
-let S = { sessions: [], activities: [], weights: [], meta: [], bills: [], expenses: [], purchases: [] };
-let tab = 'inicio', date = iso(new Date()), picked = null, openEx = null, actType = 'corrida';
+let S = { sessions: [], activities: [], weights: [], meta: [], bills: [], expenses: [], purchases: [], income: [], savings: [], deposits: [], tasks: [] };
+let tab = 'inicio', date = iso(new Date()), picked = null, openEx = null, actType = 'corrida', openSaving = null;
 let today = date;
 
 async function load() { for (const s of db.STORES) S[s] = await db.all(s); }
@@ -202,7 +203,10 @@ const screens = {
   },
 cofre() {
     const ym = today.slice(0, 7);
-    const renda = meta('renda')?.valor || 0;
+    const rendaBase = meta('renda')?.valor || 0;
+    const incomeMonth = S.income.filter(e => e.date.slice(0, 7) === ym);
+    const rendaExtra = incomeMonth.reduce((t, e) => t + e.amount, 0);
+    const renda = rendaBase + rendaExtra;
     const billsMonth = S.bills.filter(b => b.due.slice(0, 7) === ym);
     const pagas = billsMonth.filter(b => b.paid).reduce((t, b) => t + b.amount, 0);
     const pendentes = billsMonth.filter(b => !b.paid).reduce((t, b) => t + b.amount, 0);
@@ -213,11 +217,30 @@ cofre() {
     expMonth.forEach(e => porCategoria[e.category] = (porCategoria[e.category] || 0) + e.amount);
     const bills = [...S.bills].sort((a, b) => a.due.localeCompare(b.due));
     const exps = [...S.expenses].sort((a, b) => b.date.localeCompare(a.date));
+    const incs = [...S.income].sort((a, b) => b.date.localeCompare(a.date));
     const purch = [...S.purchases].sort((a, b) => (a.bought - b.bought) || PRI.indexOf(b.priority) - PRI.indexOf(a.priority));
     const plannedTotal = S.purchases.filter(p => !p.bought).reduce((t, p) => t + p.price, 0);
-    return card('Resumo do mês', `<div class="stats">${stat(renda ? 'R$ ' + fmt(renda) : '—', 'renda mensal')}${stat('R$ ' + fmt(gastos), 'gastos no mês')}</div>
+    const savings = [...S.savings].sort((a, b) => a.name.localeCompare(b.name));
+    return card('Resumo do mês', `<div class="stats">${stat(renda ? 'R$ ' + fmt(renda) : '—', 'renda do mês')}${stat('R$ ' + fmt(gastos), 'gastos no mês')}</div>
         <div class="stats">${stat((sobra >= 0 ? 'R$ ' + fmt(sobra) : '-R$ ' + fmt(-sobra)), 'sobra estimada')}${stat('R$ ' + fmt(pendentes), 'contas pendentes')}</div>
-        <form id="incomeform"><label>Renda mensal (R$)<input name="valor" inputmode="decimal" value="${renda ? fmt(renda) : ''}"></label><button>Salvar renda</button></form>`)
+        <form id="incomeform"><label>Renda mensal fixa (R$)<input name="valor" inputmode="decimal" value="${rendaBase ? fmt(rendaBase) : ''}"></label><button>Salvar renda fixa</button></form>`)
+      + card('Renda extra do mês', `<p class="muted">Some ao valor mensal: freelas, vendas, extras etc. Total extra este mês: R$ ${fmt(rendaExtra)}.</p>
+        <form id="extraincomeform"><label>Valor (R$)<input name="amount" inputmode="decimal" required></label><label>Data<input type="date" name="date" value="${today}" max="${today}" required></label><label>Observações<input name="notes"></label><button class="primary">Adicionar renda extra</button></form>`
+        + incs.slice(0, 10).map(e => `<div class="row"><span>${br(e.date)}${e.notes ? ' · ' + esc(e.notes) : ''}</span><span>R$ ${fmt(e.amount)} <button class="link" data-delincome="${e.id}">Excluir</button></span></div>`).join(''))
+      + card('Nova meta de economia', `<form id="savingform"><label>Nome<input name="name" required></label><label>Valor alvo (R$) — deixe em branco se preencher depósito × quantidade<input name="target" inputmode="decimal"></label><label>Valor sugerido por depósito (R$)<input name="deposit" inputmode="decimal"></label><label>Quantidade de depósitos planejada<input name="count" inputmode="numeric"></label><button class="primary">Criar meta</button></form>`)
+      + card('Metas', savings.map(g => {
+        const deps = S.deposits.filter(d => d.savingsId === g.id).sort((a, b) => a.date.localeCompare(b.date));
+        const saved = deps.reduce((t, d) => t + d.amount, 0);
+        const remaining = Math.max(0, g.target - saved), pct = g.target ? Math.min(100, Math.round(saved / g.target * 100)) : 0;
+        return `<details class="card goal" ${openSaving === g.id ? 'open' : ''} data-saving="${g.id}">
+          <summary><span><b>${esc(g.name)}</b><small>R$ ${fmt(saved)} de R$ ${fmt(g.target)} · faltam R$ ${fmt(remaining)}</small></span></summary>
+          <div class="bar"><i style="width:${pct}%"></i></div>
+          <p class="muted">${pct}% concluído · ${deps.length} depósito(s)${g.count ? ' de ' + g.count + ' planejados' : ''}${g.deposit ? ' · sugestão: R$ ' + fmt(g.deposit) + ' por depósito' : ''}</p>
+          <form class="depform" data-savingform="${g.id}"><label>Depósito (R$)<input name="amount" inputmode="decimal" value="${g.deposit ? fmt(g.deposit) : ''}" required></label><label>Data<input type="date" name="date" value="${today}" max="${today}" required></label><button class="primary">Registrar depósito</button></form>
+          ${deps.length ? '<p class="muted">Últimos depósitos</p>' + deps.slice(-5).reverse().map(d => `<div class="row"><span>${br(d.date)}</span><span>R$ ${fmt(d.amount)} <button class="link" data-deldeposit="${d.id}">Excluir</button></span></div>`).join('') : ''}
+          <button class="link" data-delsaving="${g.id}">Excluir meta</button>
+        </details>`;
+      }).join('') || empty)
       + card('Nova conta a pagar', `<form id="billform"><label>Nome<input name="name" required></label><label>Valor (R$)<input name="amount" inputmode="decimal" required></label><label>Vencimento<input type="date" name="due" value="${today}" required></label><button class="primary">Adicionar conta</button></form>`)
       + card('Contas a pagar', bills.map(b => {
         const late = !b.paid && b.due < today;
@@ -229,13 +252,33 @@ cofre() {
       + card('Nova compra planejada', `<form id="purchaseform"><label>Item<input name="name" required></label><label>Preço estimado (R$)<input name="price" inputmode="decimal" required></label><label>Prioridade<select name="priority">${PRI.map(p => `<option ${p === 'Média' ? 'selected' : ''}>${p}</option>`).join('')}</select></label><button class="primary">Adicionar</button></form>`)
       + card('Compras planejadas', `<p class="muted">Total não comprado: R$ ${fmt(plannedTotal)}</p>` + purch.map(p => `<div class="row ${p.bought ? 'muted' : ''}"><span>${esc(p.name)} <small>(${p.priority})</small></span><span>R$ ${fmt(p.price)} <button class="link" data-buy="${p.id}">${p.bought ? 'Desfazer' : 'Comprado'}</button> <button class="link" data-delpurchase="${p.id}">Excluir</button></span></div>`).join('') || empty);
   },
+    obrigacoes() {
+    const order = p => PRI.indexOf(p);
+    const pend = S.tasks.filter(t => !t.done).sort((a, b) => order(b.priority) - order(a.priority) || (a.due || '9999').localeCompare(b.due || '9999'));
+    const done = [...S.tasks.filter(t => t.done)].sort((a, b) => (b.doneDate || '').localeCompare(a.doneDate || '')).slice(0, 10);
+    const row = (t, action) => `<div class="hist"><div class="row"><b>${esc(t.name)}</b><span class="muted">${esc(t.category)}</span></div>
+        ${t.due || t.notes ? `<p class="muted">${t.due ? 'Prazo: ' + br(t.due) + (t.due < today && !t.done ? ' · atrasada' : '') : ''}${t.due && t.notes ? ' · ' : ''}${esc(t.notes || '')}</p>` : ''}
+        <div class="row"><span class="muted">Prioridade: ${t.priority}</span><span>${action}</span></div></div>`;
+    return card('Nova obrigação', `<form id="taskform"><label>O que precisa ser feito<input name="name" required></label>
+        <label>Categoria<select name="category">${TASKCATS.map(c => `<option>${c}</option>`).join('')}</select></label>
+        <label>Prioridade<select name="priority">${PRI.map(p => `<option ${p === 'Média' ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+        <label>Prazo (opcional)<input type="date" name="due"></label>
+        <label>Observações<textarea name="notes"></textarea></label>
+        <button class="primary">Adicionar</button></form>`)
+      + card(`Pendentes (${pend.length})`, pend.map(t => row(t, `<button data-dotask="${t.id}">Concluir</button> <button class="link" data-deltask="${t.id}">Excluir</button>`)).join('') || '<p class="muted">Nada pendente. 🎉</p>')
+      + card('Concluídas recentemente', done.map(t => row(t, `<button class="link" data-dotask="${t.id}">Reabrir</button> <button class="link" data-deltask="${t.id}">Excluir</button>`)).join('') || empty);
+  },
     perfil() {
     const g = meta('goals') || {}, bw = [...S.weights].sort((a, b) => a.id.localeCompare(b.id));
     const last = meta('backup')?.at;
-    return card('Peso corporal', `<form id="bw"><label>Data<input type="date" name="date" value="${today}" max="${today}" required></label><label>Peso (kg)<input name="kg" inputmode="decimal" required></label><button class="primary">Salvar peso</button></form>
+    const profs = db.profiles(), active = db.activeProfile();
+    return card('Perfis', `<p class="muted">Cada perfil guarda os próprios dados neste aparelho, separados dos outros — ninguém vê o treino ou o Cofre de outro perfil. Útil se mais alguém (como o Gustavo) também quiser usar o TITAN aqui.</p>
+        <div class="profiles">${profs.map(p => `<button data-profile="${esc(p)}" class="${p === active ? 'did' : ''}">${esc(p)}</button>`).join('')}</div>
+        <form id="newprofile"><label>Novo perfil<input name="name" placeholder="Nome" required></label><button>Criar perfil</button></form>`)
+      + card('Peso corporal', `<form id="bw"><label>Data<input type="date" name="date" value="${today}" max="${today}" required></label><label>Peso (kg)<input name="kg" inputmode="decimal" required></label><button class="primary">Salvar peso</button></form>
       <form id="wgoal"><label>Meta de peso (kg)<input name="kg" inputmode="decimal" value="${g.weight ? fmt(g.weight) : ''}" required></label><button>Salvar meta</button></form>
       ${chart(bw.map(w => ({ d: w.id, y: w.kg })), 'kg')}${[...bw].reverse().map(w => `<div class="row"><span>${br(w.id)} · ${fmt(w.kg)} kg</span><button class="link" data-delw="${esc(w.id)}">Excluir</button></div>`).join('')}`)
-      + card('Backup', `<p>Último backup: <b>${last ? br(last) : 'nunca'}</b></p><button class="primary" id="export">Exportar backup</button><button id="csv">Exportar planilha (CSV)</button><label class="file">Restaurar backup<input type="file" id="import" accept=".json,application/json"></label><p class="muted">Salve o arquivo no iCloud Drive toda semana. Restaurar mescla os dados sem duplicar e sem apagar.</p>`)
+      + card('Backup', `<p>Último backup: <b>${last ? br(last) : 'nunca'}</b></p><button class="primary" id="export">Exportar backup</button><button id="csv">Exportar planilha (CSV)</button><label class="file">Restaurar backup<input type="file" id="import" accept=".json,application/json"></label><p class="muted">Salve o arquivo no iCloud Drive toda semana. Restaurar mescla os dados sem duplicar e sem apagar. O backup é só do perfil ativo.</p>`)
       + card('Privacidade', '<p class="muted">Os registros ficam somente neste aparelho. Não há conta, servidor nem rastreamento. O backup não é criptografado: guarde-o em local seu.</p>');
   },
 };
@@ -283,7 +326,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 function render(keep) {
   const y = scrollY;
   view.innerHTML = screens[tab]();
-  $('#title').textContent = { inicio: 'Início', treino: 'Treinamento', evolucao: 'Evolução', atividades: 'Atividades', desafio: 'Desafio', cofre: 'Cofre', perfil: 'Perfil' }[tab];
+  $('#title').textContent = { inicio: 'Início', treino: 'Treinamento', evolucao: 'Evolução', atividades: 'Atividades', desafio: 'Desafio', cofre: 'Cofre', obrigacoes: 'Obrigações', perfil: 'Perfil' }[tab];
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab));
   scrollTo(0, keep ? y : 0);
 }
@@ -332,6 +375,17 @@ document.addEventListener('click', async ev => {
   if (d.delexpense && confirm('Excluir esta despesa?')) { await db.del('expenses', d.delexpense); await load(); return render(true); }
   if (d.buy) { const pu = S.purchases.find(x => x.id === d.buy); await save('purchases', { ...pu, bought: !pu.bought }); return render(true); }
   if (d.delpurchase && confirm('Excluir este item?')) { await db.del('purchases', d.delpurchase); await load(); return render(true); }
+  if (d.delincome && confirm('Excluir esta renda extra?')) { await db.del('income', d.delincome); await load(); return render(true); }
+  if (d.deldeposit && confirm('Excluir este depósito?')) { await db.del('deposits', d.deldeposit); await load(); return render(true); }
+  if (d.delsaving && confirm('Excluir esta meta e todos os depósitos dela? Não dá para desfazer.')) {
+    for (const dep of S.deposits.filter(x => x.savingsId === d.delsaving)) await db.del('deposits', dep.id);
+    await db.del('savings', d.delsaving); await load(); return render(true);
+  }
+  if (d.dotask) { const t = S.tasks.find(x => x.id === d.dotask); await save('tasks', { ...t, done: !t.done, doneDate: !t.done ? today : null }); return render(true); }
+  if (d.deltask && confirm('Excluir esta obrigação?')) { await db.del('tasks', d.deltask); await load(); return render(true); }
+  if (d.profile && d.profile !== db.activeProfile() && confirm(`Trocar para o perfil "${d.profile}"? Os dados de cada perfil ficam separados.`)) {
+    db.switchProfile(d.profile); location.reload();
+  }
   if (b.id === 'export') {
     try { await download(`titan-backup-${today}.json`, JSON.stringify(await db.exportData()), 'application/json'); } catch { return toast('Exportação cancelada.'); }
     await save('meta', { id: 'backup', at: today }); return render(true);
@@ -370,7 +424,10 @@ document.addEventListener('change', async ev => {
     catch (e) { toast(e instanceof SyntaxError ? 'Arquivo inválido.' : e.message); }
   }
 });
-document.addEventListener('toggle', ev => { if (ev.target.matches('.ex') && ev.target.open) openEx = ev.target.dataset.ex; }, true);
+document.addEventListener('toggle', ev => {
+  if (ev.target.matches('.ex') && ev.target.open) openEx = ev.target.dataset.ex;
+  if (ev.target.matches('.goal') && ev.target.open) openSaving = ev.target.dataset.saving;
+}, true);
 document.addEventListener('submit', async ev => {
   ev.preventDefault();
   const f = ev.target, v = Object.fromEntries(new FormData(f)), goals = meta('goals') || { id: 'goals' };
@@ -392,6 +449,29 @@ document.addEventListener('submit', async ev => {
     const price = num(v.price); if (!price) return toast('Preço inválido.');
     await save('purchases', { id: uid(), name: v.name.trim(), price, priority: v.priority, bought: false });
   }
+  if (f.id === 'extraincomeform') {
+    const amount = num(v.amount); if (!amount) return toast('Valor inválido.');
+    await save('income', { id: uid(), amount, date: v.date, notes: v.notes });
+  }
+  if (f.id === 'savingform') {
+    const target = num(v.target), deposit = num(v.deposit), count = +v.count || null;
+    const finalTarget = target || (deposit && count ? deposit * count : null);
+    if (!finalTarget) return toast('Informe o valor alvo, ou o depósito e a quantidade.');
+    await save('savings', { id: uid(), name: v.name.trim(), target: finalTarget, deposit: deposit || null, count });
+  }
+  if (f.classList.contains('depform')) {
+    const amount = num(v.amount); if (!amount) return toast('Valor inválido.');
+    openSaving = f.dataset.savingform;
+    await save('deposits', { id: uid(), savingsId: f.dataset.savingform, date: v.date, amount });
+  }
+  if (f.id === 'newprofile') {
+    const list = db.addProfile(v.name);
+    if (list.length && v.name.trim() && confirm(`Perfil "${v.name.trim()}" criado. Trocar para ele agora?`)) { db.switchProfile(v.name.trim()); location.reload(); return; }
+  }
+  if (f.id === 'taskform') {
+    if (!v.name.trim()) return toast('Descreva a obrigação.');
+    await save('tasks', { id: uid(), name: v.name.trim(), category: v.category, priority: v.priority, due: v.due || null, done: false, notes: v.notes });
+  }
   if (f.id === 'act') {
     const a = { id: uid(), type: actType, date: v.date, notes: v.notes };
     if (actType === 'corrida') { a.km = num(v.km); a.sec = parseTime(v.time); if (!a.km || !a.sec) return toast('Confira a distância e o tempo (ex.: 30:00).'); }
@@ -406,8 +486,29 @@ document.addEventListener('visibilitychange', () => {
   if (n !== today) { if (date === today) date = n; today = n; render(); }
 });
 
+// Sugestões iniciais a partir das suas anotações (edite ou exclua o que não fizer mais sentido).
+// Grava direto no banco (sem recarregar tudo a cada item) para terminar antes de qualquer
+// interação — uma semeadura lenta podia deixar uma tela recém-aberta se atualizar sozinha
+// e apagar o que a pessoa já tivesse começado a digitar.
+async function seedDefaults() {
+  if (!meta('seed:goals-v1')) {
+    await db.put('savings', { id: uid(), name: 'Meta 2027', target: 15000, deposit: 150, count: 100 });
+    await db.put('savings', { id: uid(), name: 'Reserva', target: 3000, deposit: 30, count: 100 });
+    await db.put('meta', { id: 'seed:goals-v1', done: true });
+  }
+  if (!meta('seed:tasks-v1')) {
+    const t = (name, category, notes) => db.put('tasks', { id: uid(), name, category, priority: 'Média', due: null, done: false, notes });
+    await t('Lavar roupa', 'Casa', 'Sugestão: domingo (seu dia de descanso) costuma ser o melhor dia — sem academia, e a roupa do fim de semana já acumulou. Segunda pode estar indisponível por causa da autoescola.');
+    await t('Organizar o quarto', 'Casa', 'Itens soltos, calças e camisetas, tapete, organizadores de gaveta.');
+    await t('Projeto da cabeceira da cama', 'Casa', 'Citado como prioridade de sábado.');
+    await t('Cortar cabelo, barba e sobrancelha', 'Pessoal', '');
+    await t('Revisão semanal de domingo', 'Pessoal', 'Casa, pendências, treinos, estudos, finanças e 3 prioridades da semana.');
+    await db.put('meta', { id: 'seed:tasks-v1', done: true });
+  }
+}
+
 try {
-  await db.open(); await load(); render();
+  await db.open(); await load(); await seedDefaults(); await load(); render();
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 } catch {
